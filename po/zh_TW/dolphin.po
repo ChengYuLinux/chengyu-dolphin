@@ -7495,3 +7495,7 @@ msgstr "縮放"
 #~ msgctxt "@option:check Ask for confirmation when"
 #~ msgid "Executing scripts or desktop files"
 #~ msgstr "執行文稿或桌面檔案時"
+
+#: src/main.cpp
+msgid "Chengyu Files"
+msgstr "澄嶼檔案管理員"

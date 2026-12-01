@@ -1,3 +1,7 @@
+# Chengyu Files
+
+澄屿文件管理器 · ChengYuLinux maintains this fork of [KDE dolphin](https://github.com/KDE/dolphin) from upstream tag `v26.08.3`. See the repository license files and upstream documentation below.
+
 # Dolphin
 
 Dolphin is KDE's file manager that lets you navigate and browse the contents of your hard drives, USB sticks, SD cards, and more. Creating, moving, or deleting files and folders is simple and fast. See more information [on Dolphin's homepage](https://apps.kde.org/dolphin/).

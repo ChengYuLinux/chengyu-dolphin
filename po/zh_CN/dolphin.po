@@ -6843,3 +6843,7 @@ msgstr "缩放"
 msgctxt "@action:intoolbar"
 msgid "Zoom"
 msgstr "缩放"
+
+#: src/main.cpp
+msgid "Chengyu Files"
+msgstr "澄屿文件管理器"
