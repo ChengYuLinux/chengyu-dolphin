@@ -73,6 +73,9 @@ int main(int argc, char **argv)
     KIconTheme::initTheme();
 
     QApplication app(argc, argv);
+    if (qEnvironmentVariableIntValue("CHENGYU_SESSION") == 1) {
+        app.setStyle(QStringLiteral("ChengyuDolphin"));
+    }
     app.setWindowIcon(QIcon::fromTheme(QStringLiteral("org.kde.dolphin"), app.windowIcon()));
 
 #if HAVE_STYLE_MANAGER
