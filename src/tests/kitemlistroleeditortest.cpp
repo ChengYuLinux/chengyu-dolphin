@@ -21,6 +21,7 @@
 #include <QStandardPaths>
 #include <QStyleOptionGraphicsItem>
 #include <QTest>
+#include <QTextCursor>
 #include <QTextLayout>
 
 class KItemListRoleEditorTest : public QObject
@@ -31,6 +32,7 @@ private Q_SLOTS:
     void initTestCase();
     void testIconRenameDrawsOneCopyAndKeepsWrappedCaret();
     void testDetailsRenameKeepsExtensionSelection();
+    void testOpenEditorFollowsThemeSwitchBothWays();
 
 private:
     struct View {
@@ -205,13 +207,82 @@ void KItemListRoleEditorTest::testIconRenameDrawsOneCopyAndKeepsWrappedCaret()
 
     QTest::keyClick(editor, Qt::Key_Right);
     QCOMPARE(editor->textCursor().hasSelection(), false);
-    QTest::keyClick(editor, Qt::Key_Down);
-    const int caretPosition = editor->textCursor().position();
-    QVERIFY(caretPosition >= secondLine.textStart());
-    QVERIFY(caretPosition <= secondLine.textStart() + secondLine.textLength());
-    const QRect caret = editor->cursorRect();
-    QVERIFY(caret.center().y() >= qRound(secondLine.y()) - 1);
-    QVERIFY(caret.center().y() <= qRound(secondLine.y() + secondLine.height()) + editor->frameWidth());
+
+    // Collapsing the basename selection can already land on the second visual
+    // line when the name wraps to three lines. Place the caret on the first
+    // laid-out line, then Down must move it onto line 2.
+    const auto checkDownFromFirstLine = [](KItemListRoleEditor *roleEditor) -> bool {
+        QTextLayout *textLayout = roleEditor->document()->firstBlock().layout();
+        if (!QTest::qVerify(textLayout != nullptr, "textLayout", "", __FILE__, __LINE__)) {
+            return false;
+        }
+        if (!QTest::qVerify(textLayout->lineCount() >= 2, "lineCount() >= 2", "", __FILE__, __LINE__)) {
+            return false;
+        }
+        const QTextLine firstLine = textLayout->lineAt(0);
+        const QTextLine nextLine = textLayout->lineAt(1);
+        if (!QTest::qVerify(firstLine.textLength() > 0 && nextLine.textLength() > 0, "both lines have text", "", __FILE__, __LINE__)) {
+            return false;
+        }
+
+        QTextCursor cursor = roleEditor->textCursor();
+        cursor.setPosition(firstLine.textStart());
+        roleEditor->setTextCursor(cursor);
+        if (!QTest::qCompare(roleEditor->textCursor().hasSelection(), false, "hasSelection()", "false", __FILE__, __LINE__)) {
+            return false;
+        }
+        if (!QTest::qCompare(roleEditor->textCursor().position(), firstLine.textStart(), "position()", "firstLine.textStart()", __FILE__, __LINE__)) {
+            return false;
+        }
+
+        QTest::keyClick(roleEditor, Qt::Key_Down);
+        const int caretPosition = roleEditor->textCursor().position();
+        if (!QTest::qVerify(caretPosition >= nextLine.textStart() && caretPosition <= nextLine.textStart() + nextLine.textLength(),
+                            "caret is on the second laid-out line",
+                            "",
+                            __FILE__,
+                            __LINE__)) {
+            return false;
+        }
+        const QRect caret = roleEditor->cursorRect();
+        const bool insideLine =
+            caret.center().y() >= qRound(nextLine.y()) - 1 && caret.center().y() <= qRound(nextLine.y() + nextLine.height()) + roleEditor->frameWidth();
+        return QTest::qVerify(insideLine, "caret rectangle is on the second laid-out line", "", __FILE__, __LINE__);
+    };
+    if (!checkDownFromFirstLine(editor)) {
+        return;
+    }
+
+    const int naturalLines = layout->lineCount();
+    int otherWidth = -1;
+    const auto lineCountAt = [&](int width) {
+        editor->resize(width, 220);
+        editor->autoAdjustSize();
+        return editor->document()->firstBlock().layout()->lineCount();
+    };
+    for (int width = editor->width() - 8; width >= 36; width -= 8) {
+        const int lines = lineCountAt(width);
+        if (lines >= 2 && lines != naturalLines) {
+            otherWidth = width;
+            break;
+        }
+    }
+    if (otherWidth < 0) {
+        for (int width = editor->width() + 16; width <= 560; width += 16) {
+            const int lines = lineCountAt(width);
+            if (lines >= 2 && lines != naturalLines) {
+                otherWidth = width;
+                break;
+            }
+        }
+    }
+    QVERIFY(otherWidth > 0);
+    editor->resize(otherWidth, 220);
+    editor->autoAdjustSize();
+    QVERIFY(editor->document()->firstBlock().layout()->lineCount() != naturalLines);
+    if (!checkDownFromFirstLine(editor)) {
+        return;
+    }
 
     const QString beforeSelection = editor->textCursor().selectedText();
     QTest::keyClick(editor, Qt::Key_Right, Qt::ShiftModifier);
@@ -237,6 +308,9 @@ void KItemListRoleEditorTest::testIconRenameDrawsOneCopyAndKeepsWrappedCaret()
     QCOMPARE(editor->toPlainText(), chinese);
     QCOMPARE(editor->textCursor().selectedText(), QStringLiteral("很长的中文文件名用于跨行重命名"));
     QVERIFY(editor->document()->firstBlock().layout()->lineCount() >= 2);
+    if (!checkDownFromFirstLine(editor)) {
+        return;
+    }
     QTest::keyClick(editor, Qt::Key_Escape);
 
     editor = openEditor(view, plain);
@@ -282,6 +356,114 @@ void KItemListRoleEditorTest::testDetailsRenameKeepsExtensionSelection()
     QVERIFY(!editor->isVisible());
     QCOMPARE(QFileInfo(view.dir->path() + QLatin1Char('/') + QStringLiteral("notes.txt")).exists(), true);
 
+    destroyView(view);
+}
+
+void KItemListRoleEditorTest::testOpenEditorFollowsThemeSwitchBothWays()
+{
+    const QPalette::ColorGroup groups[] = {QPalette::Active, QPalette::Inactive, QPalette::Disabled};
+    const QColor lightBase(255, 255, 255, 0);
+    const QColor lightText(35, 38, 41);
+    const QColor lightHighlight(61, 174, 233);
+    const QColor lightHighlightedText(25, 35, 48);
+    const QColor darkBase(16, 23, 28, 0);
+    const QColor darkText(248, 250, 252);
+    const QColor darkHighlight(89, 180, 164);
+    const QColor darkHighlightedText(10, 30, 28);
+
+    const auto publish = [&groups](const QColor &base, const QColor &text, const QColor &highlight, const QColor &highlightedText, QWidget *surface) {
+        QPalette appPal = QApplication::palette();
+        for (const QPalette::ColorGroup group : groups) {
+            appPal.setColor(group, QPalette::Base, base);
+            appPal.setColor(group, QPalette::Text, text);
+            appPal.setColor(group, QPalette::WindowText, text);
+            appPal.setColor(group, QPalette::Highlight, highlight);
+            appPal.setColor(group, QPalette::HighlightedText, highlightedText);
+        }
+        QApplication::setPalette(appPal);
+        if (surface) {
+            QPalette surfacePal = surface->palette();
+            for (const QPalette::ColorGroup group : groups) {
+                surfacePal.setColor(group, QPalette::Base, base);
+            }
+            surface->setPalette(surfacePal);
+        }
+        QApplication::processEvents();
+    };
+    const auto matchesTheme = [&groups](const KItemListRoleEditor *roleEditor,
+                                        const QColor &base,
+                                        const QColor &text,
+                                        const QColor &highlight,
+                                        const QColor &highlightedText) -> bool {
+        const QColor opaqueBase(base.red(), base.green(), base.blue());
+        for (const QPalette::ColorGroup group : groups) {
+            const QColor editorBase = roleEditor->palette().color(group, QPalette::Base);
+            const QColor viewportBase = roleEditor->viewport()->palette().color(group, QPalette::Base);
+            if (!QTest::qCompare(editorBase, opaqueBase, "editor base", "opaque inherited base", __FILE__, __LINE__)
+                || !QTest::qCompare(viewportBase, opaqueBase, "viewport base", "opaque inherited base", __FILE__, __LINE__)
+                || !QTest::qCompare(roleEditor->palette().color(group, QPalette::Text), text, "text", "inherited text", __FILE__, __LINE__)
+                || !QTest::qCompare(roleEditor->palette().color(group, QPalette::Highlight), highlight, "highlight", "inherited highlight", __FILE__, __LINE__)
+                || !QTest::qCompare(roleEditor->palette().color(group, QPalette::HighlightedText),
+                                    highlightedText,
+                                    "highlightedText",
+                                    "inherited highlighted text",
+                                    __FILE__,
+                                    __LINE__)) {
+                return false;
+            }
+        }
+        const QPalette palette = roleEditor->palette();
+        if (!QTest::qVerify(!palette.isBrushSet(QPalette::Active, QPalette::Text), "text stays inherited", "", __FILE__, __LINE__)
+            || !QTest::qVerify(!palette.isBrushSet(QPalette::Active, QPalette::Highlight), "highlight stays inherited", "", __FILE__, __LINE__)
+            || !QTest::qVerify(!palette.isBrushSet(QPalette::Active, QPalette::HighlightedText), "highlighted text stays inherited", "", __FILE__, __LINE__)) {
+            return false;
+        }
+        const auto gap = [](const QColor &left, const QColor &right) {
+            return qAbs(left.red() - right.red()) + qAbs(left.green() - right.green()) + qAbs(left.blue() - right.blue());
+        };
+        return QTest::qVerify(roleEditor->viewport()->autoFillBackground() && gap(text, opaqueBase) > 200 && gap(highlightedText, highlight) > 80
+                                  && roleEditor->cursorRect().height() > 0,
+                              "text, selection and caret stay distinct from their backgrounds",
+                              "",
+                              __FILE__,
+                              __LINE__);
+    };
+
+    publish(lightBase, lightText, lightHighlight, lightHighlightedText, nullptr);
+
+    const QString name = QStringLiteral("orca-linux.AppImage");
+    View view;
+    QVERIFY(createView(view, KFileItemListView::IconsLayout, {name}, QSizeF(88, 180)));
+    QWidget *surface = view.container->viewport();
+    publish(lightBase, lightText, lightHighlight, lightHighlightedText, surface);
+
+    KItemListRoleEditor *editor = openEditor(view, name);
+    QVERIFY(editor);
+    QVERIFY(editor->isVisible());
+    QCOMPARE(editor->toPlainText(), name);
+    QCOMPARE(editor->textCursor().selectedText(), QStringLiteral("orca-linux"));
+    if (!matchesTheme(editor, lightBase, lightText, lightHighlight, lightHighlightedText)) {
+        return;
+    }
+
+    publish(darkBase, darkText, darkHighlight, darkHighlightedText, surface);
+    QVERIFY(editor->isVisible());
+    QCOMPARE(editor->toPlainText(), name);
+    QCOMPARE(editor->textCursor().selectedText(), QStringLiteral("orca-linux"));
+    if (!matchesTheme(editor, darkBase, darkText, darkHighlight, darkHighlightedText)) {
+        return;
+    }
+
+    publish(lightBase, lightText, lightHighlight, lightHighlightedText, surface);
+    QVERIFY(editor->isVisible());
+    QCOMPARE(editor->toPlainText(), name);
+    QCOMPARE(editor->textCursor().selectedText(), QStringLiteral("orca-linux"));
+    if (!matchesTheme(editor, lightBase, lightText, lightHighlight, lightHighlightedText)) {
+        return;
+    }
+
+    QTest::keyClick(editor, Qt::Key_Escape);
+    QVERIFY(!editor->isVisible());
     destroyView(view);
 }
 

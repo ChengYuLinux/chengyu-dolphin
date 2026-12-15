@@ -8,6 +8,7 @@
 
 #include <KIO/Global>
 
+#include <QApplication>
 #include <QPalette>
 
 KItemListRoleEditor::KItemListRoleEditor(QWidget *parent)
@@ -49,8 +50,14 @@ void KItemListRoleEditor::setAllowUpDownKeyChainEdit(bool allowChainEdit)
 
 bool KItemListRoleEditor::eventFilter(QObject *watched, QEvent *event)
 {
-    if (watched == parentWidget() && event->type() == QEvent::Resize) {
-        emitRoleEditingFinished();
+    if (watched == parentWidget()) {
+        const QEvent::Type type = event->type();
+        if (type == QEvent::Resize) {
+            emitRoleEditingFinished();
+        } else if (type == QEvent::PaletteChange || type == QEvent::StyleChange) {
+            // The view applies the new theme before this filter runs again.
+            ensureOpaqueEditingBackground();
+        }
     }
 
     return KTextEdit::eventFilter(watched, event);
@@ -78,28 +85,39 @@ void KItemListRoleEditor::ensureOpaqueEditingBackground()
         return;
     }
 
-    QPalette pal = palette();
-    bool changed = false;
+    // Parent palette follows the theme. palette() still contains the opaque
+    // Base written on the previous pass, so a light-to-dark switch would keep
+    // a white field under the new light text.
+    const QPalette inherited = parentWidget() ? parentWidget()->palette() : QApplication::palette();
+    QPalette opaque;
+    opaque.setResolveMask(0);
     const QPalette::ColorGroup groups[] = {QPalette::Active, QPalette::Inactive, QPalette::Disabled};
     for (const QPalette::ColorGroup group : groups) {
-        const QColor base = pal.color(group, QPalette::Base);
-        if (base.alpha() == 255) {
-            continue;
-        }
-        QColor opaque = base;
-        opaque.setAlpha(255);
-        pal.setColor(group, QPalette::Base, opaque);
-        changed = true;
+        QColor base = inherited.color(group, QPalette::Base);
+        base.setAlpha(255);
+        opaque.setColor(group, QPalette::Base, base);
     }
 
+    const auto sameOpaqueBase = [&groups](const QPalette &current, const QPalette &wanted) {
+        if (current.resolveMask() != wanted.resolveMask()) {
+            return false;
+        }
+        for (const QPalette::ColorGroup group : groups) {
+            if (current.color(group, QPalette::Base) != wanted.color(group, QPalette::Base)) {
+                return false;
+            }
+        }
+        return true;
+    };
+
     m_forcingOpaqueBase = true;
-    if (changed) {
-        setPalette(pal);
+    if (!sameOpaqueBase(palette(), opaque)) {
+        setPalette(opaque);
     }
     if (QWidget *textViewport = viewport()) {
         textViewport->setAutoFillBackground(true);
-        if (changed) {
-            textViewport->setPalette(pal);
+        if (!sameOpaqueBase(textViewport->palette(), opaque)) {
+            textViewport->setPalette(opaque);
         }
     }
     m_forcingOpaqueBase = false;
