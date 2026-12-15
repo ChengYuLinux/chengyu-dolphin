@@ -27,6 +27,11 @@ ecm_add_test(kitemlistcontrollertest.cpp testdir.cpp
 TEST_NAME kitemlistcontrollertest
 LINK_LIBRARIES dolphinprivate Qt6::Test)
 
+# KItemListRoleEditorTest
+ecm_add_test(kitemlistroleeditortest.cpp testdir.cpp
+TEST_NAME kitemlistroleeditortest
+LINK_LIBRARIES dolphinprivate Qt6::Test)
+
 # KItemListControllerExpandTest
 ecm_add_test(kitemlistcontrollerexpandtest.cpp testdir.cpp
 TEST_NAME kitemlistcontrollerexpandtest

@@ -8,6 +8,9 @@
 
 #include <KIO/Global>
 
+#include <QApplication>
+#include <QPalette>
+
 KItemListRoleEditor::KItemListRoleEditor(QWidget *parent)
     : KTextEdit(parent)
     , m_role()
@@ -25,6 +28,7 @@ KItemListRoleEditor::KItemListRoleEditor(QWidget *parent)
     }
 
     connect(this, &KItemListRoleEditor::textChanged, this, &KItemListRoleEditor::autoAdjustSize);
+    ensureOpaqueEditingBackground();
 }
 
 KItemListRoleEditor::~KItemListRoleEditor() = default;
@@ -46,8 +50,14 @@ void KItemListRoleEditor::setAllowUpDownKeyChainEdit(bool allowChainEdit)
 
 bool KItemListRoleEditor::eventFilter(QObject *watched, QEvent *event)
 {
-    if (watched == parentWidget() && event->type() == QEvent::Resize) {
-        emitRoleEditingFinished();
+    if (watched == parentWidget()) {
+        const QEvent::Type type = event->type();
+        if (type == QEvent::Resize) {
+            emitRoleEditingFinished();
+        } else if (type == QEvent::PaletteChange || type == QEvent::StyleChange) {
+            // The view applies the new theme before this filter runs again.
+            ensureOpaqueEditingBackground();
+        }
     }
 
     return KTextEdit::eventFilter(watched, event);
@@ -55,13 +65,62 @@ bool KItemListRoleEditor::eventFilter(QObject *watched, QEvent *event)
 
 bool KItemListRoleEditor::event(QEvent *event)
 {
-    if (event->type() == QEvent::FocusOut) {
+    const QEvent::Type type = event->type();
+    if (type == QEvent::PaletteChange || type == QEvent::StyleChange || type == QEvent::Show) {
+        ensureOpaqueEditingBackground();
+    }
+
+    if (type == QEvent::FocusOut) {
         QFocusEvent *focusEvent = static_cast<QFocusEvent *>(event);
         if (focusEvent->reason() != Qt::PopupFocusReason) {
             emitRoleEditingFinished();
         }
     }
     return KTextEdit::event(event);
+}
+
+void KItemListRoleEditor::ensureOpaqueEditingBackground()
+{
+    if (m_forcingOpaqueBase) {
+        return;
+    }
+
+    // Parent palette follows the theme. palette() still contains the opaque
+    // Base written on the previous pass, so a light-to-dark switch would keep
+    // a white field under the new light text.
+    const QPalette inherited = parentWidget() ? parentWidget()->palette() : QApplication::palette();
+    QPalette opaque;
+    opaque.setResolveMask(0);
+    const QPalette::ColorGroup groups[] = {QPalette::Active, QPalette::Inactive, QPalette::Disabled};
+    for (const QPalette::ColorGroup group : groups) {
+        QColor base = inherited.color(group, QPalette::Base);
+        base.setAlpha(255);
+        opaque.setColor(group, QPalette::Base, base);
+    }
+
+    const auto sameOpaqueBase = [&groups](const QPalette &current, const QPalette &wanted) {
+        if (current.resolveMask() != wanted.resolveMask()) {
+            return false;
+        }
+        for (const QPalette::ColorGroup group : groups) {
+            if (current.color(group, QPalette::Base) != wanted.color(group, QPalette::Base)) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    m_forcingOpaqueBase = true;
+    if (!sameOpaqueBase(palette(), opaque)) {
+        setPalette(opaque);
+    }
+    if (QWidget *textViewport = viewport()) {
+        textViewport->setAutoFillBackground(true);
+        if (!sameOpaqueBase(textViewport->palette(), opaque)) {
+            textViewport->setPalette(opaque);
+        }
+    }
+    m_forcingOpaqueBase = false;
 }
 
 void KItemListRoleEditor::setFinishedSignalBlocked(bool blocked)
@@ -141,7 +200,18 @@ void KItemListRoleEditor::keyPressEvent(QKeyEvent *event)
 
 void KItemListRoleEditor::autoAdjustSize()
 {
+    if (m_adjustingSize) {
+        return;
+    }
+    m_adjustingSize = true;
+
     const qreal frameBorder = 2 * frameWidth();
+    // Lay text out in the viewport. The frame is outside that width; including
+    // it centers wrapped lines and their caret away from the glyphs.
+    const qreal contentWidth = qMax<qreal>(0, size().width() - frameBorder);
+    if (document()->textWidth() != contentWidth) {
+        document()->setTextWidth(contentWidth);
+    }
 
     const auto originalSize = size();
     auto newSize = originalSize;
@@ -159,9 +229,11 @@ void KItemListRoleEditor::autoAdjustSize()
     if (originalSize != newSize) {
         resize(newSize);
     }
-    // reset the document width to the widget width
-    // to allow alignment to be properly rendered
-    document()->setTextWidth(newSize.width());
+    const qreal adjustedContentWidth = qMax<qreal>(0, newSize.width() - frameBorder);
+    if (document()->textWidth() != adjustedContentWidth) {
+        document()->setTextWidth(adjustedContentWidth);
+    }
+    m_adjustingSize = false;
 }
 
 void KItemListRoleEditor::emitRoleEditingFinished(EditResultDirection direction)
