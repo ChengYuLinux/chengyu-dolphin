@@ -807,6 +807,7 @@ private:
     friend class KItemListHeader; // Accesses m_headerWidget
     friend class KItemListController;
     friend class KItemListControllerTest;
+    friend class KItemListRoleEditorTest;
     friend class KItemListViewAccessible;
     friend class KItemListDelegateAccessible;
 

@@ -70,10 +70,17 @@ private:
      */
     void emitRoleEditingFinished(EditResultDirection direction = EditDone);
 
+    // Glass themes publish a fully transparent view background. The editor
+    // sits over the item label, so its own base color has to stay opaque or
+    // the label and the caret are drawn on top of each other.
+    void ensureOpaqueEditingBackground();
+
 private:
     QByteArray m_role;
     bool m_blockFinishedSignal;
     bool m_allowUpDownKeyChainEdit;
+    bool m_forcingOpaqueBase = false;
+    bool m_adjustingSize = false;
 };
 
 #endif

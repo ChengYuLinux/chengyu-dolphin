@@ -413,7 +413,11 @@ void KStandardItemListWidget::paint(QPainter *painter, const QStyleOptionGraphic
         return;
     }
 
-    painter->drawStaticText(textInfo->pos, textInfo->staticText);
+    // The role editor draws the same string. Leaving this copy visible lets a
+    // transparent glass background show both wraps, selections and carets at once.
+    if (!m_roleEditor || editedRole() != "text") {
+        painter->drawStaticText(textInfo->pos, textInfo->staticText);
+    }
 
     bool clipAdditionalInfoBounds = false;
     if (m_supportsItemExpanding && m_sortedVisibleRoles.count() > 1) {
